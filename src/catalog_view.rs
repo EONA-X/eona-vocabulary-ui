@@ -3,11 +3,14 @@
 //! so a host `cargo test` covers it, the same way `dcat.rs` is covered.
 #![allow(dead_code)]
 
-use crate::dcat::DatasetKind;
+use crate::dcat::{CatalogDataset, CatalogModel, DatasetKind};
 
 pub const PARAM_SEARCH: &str = "q";
 pub const PARAM_TYPE: &str = "type";
 pub const PARAM_PUBLISHER: &str = "publisher";
+
+/// Publisher shown for datasets without a creator.
+pub const OWN_PUBLISHER: &str = "Eona-X";
 
 /// The asset types the catalog can filter on (`DatasetKind` minus `Other`,
 /// which has no stable URL key).
@@ -111,6 +114,98 @@ impl CatalogQuery {
     }
 }
 
+/// One chip of a facet row. `value` is `None` for the "All" chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FacetChip {
+    pub label: String,
+    pub value: Option<String>,
+    pub active: bool,
+    pub count: usize,
+}
+
+/// What the catalog page renders for a given query.
+#[derive(Debug)]
+pub struct CatalogView<'a> {
+    pub cards: Vec<&'a CatalogDataset>,
+    pub kinds: Vec<FacetChip>,
+    pub publishers: Vec<FacetChip>,
+    /// Size of the unfiltered catalog.
+    pub total: usize,
+    /// Number of cards after search and facets.
+    pub shown: usize,
+}
+
+/// The creator's name, else [`OWN_PUBLISHER`]: per `CatalogDataset::creator`,
+/// an absent creator means one of Eona-X's own originals.
+pub fn publisher_name(d: &CatalogDataset) -> &str {
+    d.creator.as_ref().map_or(OWN_PUBLISHER, |c| c.name.as_str())
+}
+
+fn kind_key(d: &CatalogDataset) -> Option<KindKey> {
+    d.kind.as_ref().and_then(KindKey::from_kind)
+}
+
+fn matches_search(d: &CatalogDataset, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let kind_label = kind_key(d).map_or("", |k| k.label());
+    [d.title.as_str(), d.description.as_deref().unwrap_or(""), d.slug.as_str(), publisher_name(d), kind_label]
+        .iter()
+        .any(|f| f.to_lowercase().contains(needle))
+}
+
+/// Apply `q` to the catalog: search (trimmed, case-insensitive, ORed across
+/// title, description, slug, publisher and kind label), then the kind and
+/// publisher facets, all ANDed. Model order is kept (`parse_catalog` already
+/// sorts by lowercased title). As in eona-dataspace-ui, chip counts come from
+/// the unfiltered list, so they do not change while filtering.
+pub fn build_catalog_view<'a>(model: &'a CatalogModel, q: &CatalogQuery) -> CatalogView<'a> {
+    let needle = q.search.trim().to_lowercase();
+    let cards: Vec<&CatalogDataset> = model
+        .datasets
+        .iter()
+        .filter(|d| matches_search(d, &needle))
+        .filter(|d| q.kind.is_none_or(|k| kind_key(d) == Some(k)))
+        .filter(|d| q.publisher.as_deref().is_none_or(|p| publisher_name(d) == p))
+        .collect();
+
+    let total = model.datasets.len();
+
+    let mut kinds = vec![FacetChip { label: "All".into(), value: None, active: q.kind.is_none(), count: total }];
+    let mut present: Vec<KindKey> = model.datasets.iter().filter_map(kind_key).collect();
+    present.sort();
+    present.dedup();
+    for k in present {
+        kinds.push(FacetChip {
+            label: k.label().into(),
+            value: Some(k.as_str().into()),
+            active: q.kind == Some(k),
+            count: model.datasets.iter().filter(|d| kind_key(d) == Some(k)).count(),
+        });
+    }
+
+    let mut names: Vec<&str> = model.datasets.iter().filter_map(|d| d.creator.as_ref().map(|c| c.name.as_str())).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup();
+    if model.datasets.iter().any(|d| d.creator.is_none()) {
+        names.push(OWN_PUBLISHER);
+    }
+    let mut publishers =
+        vec![FacetChip { label: "All".into(), value: None, active: q.publisher.is_none(), count: total }];
+    for n in names {
+        publishers.push(FacetChip {
+            label: n.into(),
+            value: Some(n.into()),
+            active: q.publisher.as_deref() == Some(n),
+            count: model.datasets.iter().filter(|d| publisher_name(d) == n).count(),
+        });
+    }
+
+    let shown = cards.len();
+    CatalogView { cards, kinds, publishers, total, shown }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +267,201 @@ mod tests {
             publisher: Some("DATEX II".into()),
         };
         assert_eq!(CatalogQuery::from_pairs(q.to_pairs()), q);
+    }
+
+    use crate::dcat::{parse_catalog, CatalogDataset, CatalogModel, Creator};
+
+    fn ds(slug: &str, title: &str, desc: &str, kind: DatasetKind, creator: Option<&str>) -> CatalogDataset {
+        CatalogDataset {
+            slug: slug.into(),
+            title: title.into(),
+            description: Some(desc.into()),
+            landing_page: None,
+            conforms_to: None,
+            version: None,
+            thumbnail: None,
+            creator: creator.map(|n| Creator { name: n.into() }),
+            kind: Some(kind),
+            distributions: Vec::new(),
+        }
+    }
+
+    fn fixture() -> CatalogModel {
+        parse_catalog(&serde_json::from_str(include_str!("../sample-data/docs/catalog.jsonld")).unwrap())
+    }
+
+    fn slugs(v: &CatalogView) -> Vec<String> {
+        v.cards.iter().map(|d| d.slug.clone()).collect()
+    }
+
+    fn chips(c: &[FacetChip]) -> Vec<(String, Option<String>, bool, usize)> {
+        c.iter().map(|c| (c.label.clone(), c.value.clone(), c.active, c.count)).collect()
+    }
+
+    fn chip(label: &str, value: Option<&str>, active: bool, count: usize) -> (String, Option<String>, bool, usize) {
+        (label.into(), value.map(String::from), active, count)
+    }
+
+    #[test]
+    fn default_query_shows_everything_in_model_order() {
+        let m = fixture();
+        let v = build_catalog_view(&m, &CatalogQuery::default());
+        assert_eq!((v.total, v.shown), (6, 6));
+        let expected: Vec<String> = m.datasets.iter().map(|d| d.slug.clone()).collect();
+        assert_eq!(slugs(&v), expected);
+    }
+
+    #[test]
+    fn kind_chips_on_fixture() {
+        let m = fixture();
+        let v = build_catalog_view(&m, &CatalogQuery::default());
+        assert_eq!(
+            chips(&v.kinds),
+            vec![
+                chip("All", None, true, 6),
+                chip("Ontology", Some("ontology"), false, 4),
+                chip("Shape", Some("shape"), false, 1),
+                chip("Crosswalk", Some("crosswalk"), false, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn kind_chips_skip_absent_kinds_and_other() {
+        let m = CatalogModel {
+            datasets: vec![
+                ds("a", "A", "", DatasetKind::Codelist, None),
+                ds("b", "B", "", DatasetKind::Other("x".into()), None),
+                ds("c", "C", "", DatasetKind::Ontology, None),
+            ],
+            ..Default::default()
+        };
+        let v = build_catalog_view(&m, &CatalogQuery::default());
+        assert_eq!(
+            chips(&v.kinds),
+            vec![
+                chip("All", None, true, 3),
+                chip("Ontology", Some("ontology"), false, 1),
+                chip("Code list", Some("codelist"), false, 1),
+            ]
+        );
+        assert_eq!(v.shown, 3);
+    }
+
+    #[test]
+    fn publisher_chips_on_fixture() {
+        let m = fixture();
+        let v = build_catalog_view(&m, &CatalogQuery::default());
+        assert_eq!(
+            chips(&v.publishers),
+            vec![
+                chip("All", None, true, 6),
+                chip("CEN", Some("CEN"), false, 1),
+                chip("DATEX II", Some("DATEX II"), false, 1),
+                chip("NAPCORE", Some("NAPCORE"), false, 1),
+                chip("W3C", Some("W3C"), false, 1),
+                chip("Eona-X", Some(OWN_PUBLISHER), false, 2),
+            ]
+        );
+        assert_eq!(OWN_PUBLISHER, "Eona-X");
+    }
+
+    #[test]
+    fn publisher_names_sort_case_insensitively() {
+        let m = CatalogModel {
+            datasets: vec![
+                ds("a", "A", "", DatasetKind::Ontology, Some("beta")),
+                ds("b", "B", "", DatasetKind::Ontology, Some("Alpha")),
+                ds("c", "C", "", DatasetKind::Ontology, Some("Zed")),
+            ],
+            ..Default::default()
+        };
+        let v = build_catalog_view(&m, &CatalogQuery::default());
+        let labels: Vec<&str> = v.publishers.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, vec!["All", "Alpha", "beta", "Zed"]);
+    }
+
+    #[test]
+    fn publisher_name_falls_back_to_own() {
+        let a = ds("a", "A", "", DatasetKind::Ontology, Some("W3C"));
+        let b = ds("b", "B", "", DatasetKind::Ontology, None);
+        assert_eq!(publisher_name(&a), "W3C");
+        assert_eq!(publisher_name(&b), OWN_PUBLISHER);
+    }
+
+    #[test]
+    fn search_is_case_insensitive_and_trimmed() {
+        let m = fixture();
+        let q = |s: &str| CatalogQuery { search: s.into(), ..Default::default() };
+        let v = build_catalog_view(&m, &q("  DaTeX "));
+        assert_eq!(slugs(&v), vec!["datex-ii", "crosswalk-netex-datex"]);
+        assert_eq!((v.total, v.shown), (6, 2));
+        assert_eq!(slugs(&build_catalog_view(&m, &q("SHACL"))), vec!["mobilitydcat-ap-shacl-ranges"]);
+        let none = build_catalog_view(&m, &q("zzz"));
+        assert_eq!(none.shown, 0);
+        assert!(none.cards.is_empty());
+        assert_eq!(build_catalog_view(&m, &q("   ")).shown, 6);
+    }
+
+    #[test]
+    fn search_covers_description_publisher_and_kind_label() {
+        let m = fixture();
+        let q = |s: &str| CatalogQuery { search: s.into(), ..Default::default() };
+        // description only
+        assert_eq!(slugs(&build_catalog_view(&m, &q("Transmodel-based"))), vec!["netex"]);
+        // publisher name only 
+        let w3c = build_catalog_view(&m, &q("napcore"));
+        assert_eq!(slugs(&w3c), vec!["mobilitydcat-ap-shacl-ranges"]);
+        // kind label only
+        assert_eq!(slugs(&build_catalog_view(&m, &q("crosswalk"))), vec!["crosswalk-netex-datex"]);
+        // slug only
+        assert_eq!(slugs(&build_catalog_view(&m, &q("eonax-odrl-profile"))), vec!["eonax-odrl-profile"]);
+    }
+
+    #[test]
+    fn facets_and_together_with_unfiltered_counts() {
+        let m = fixture();
+        let q = CatalogQuery {
+            kind: Some(KindKey::Ontology),
+            publisher: Some("W3C".into()),
+            ..Default::default()
+        };
+        let v = build_catalog_view(&m, &q);
+        assert_eq!(slugs(&v), vec!["did"]);
+        assert_eq!((v.total, v.shown), (6, 1));
+        assert_eq!(
+            chips(&v.kinds),
+            vec![
+                chip("All", None, false, 6),
+                chip("Ontology", Some("ontology"), true, 4),
+                chip("Shape", Some("shape"), false, 1),
+                chip("Crosswalk", Some("crosswalk"), false, 1),
+            ]
+        );
+        let pubs = chips(&v.publishers);
+        assert_eq!(pubs.len(), 6);
+        assert_eq!(pubs[0], chip("All", None, false, 6));
+        assert_eq!(pubs[4], chip("W3C", Some("W3C"), true, 1));
+        assert_eq!(pubs.iter().filter(|c| c.2).count(), 1);
+    }
+
+    #[test]
+    fn unknown_publisher_shows_nothing_and_activates_no_chip() {
+        let m = fixture();
+        let q = CatalogQuery { publisher: Some("Nobody".into()), ..Default::default() };
+        let v = build_catalog_view(&m, &q);
+        assert_eq!((v.total, v.shown), (6, 0));
+        assert!(v.cards.is_empty());
+        assert_eq!(v.publishers.len(), 6);
+        assert!(v.publishers.iter().all(|c| !c.active));
+        assert_eq!(v.kinds.len(), 4);
+        assert!(v.kinds[0].active);
+    }
+
+    #[test]
+    fn own_publisher_filter_selects_datasets_without_creator() {
+        let m = fixture();
+        let q = CatalogQuery { publisher: Some(OWN_PUBLISHER.into()), ..Default::default() };
+        assert_eq!(slugs(&build_catalog_view(&m, &q)), vec!["eonax-odrl-profile", "crosswalk-netex-datex"]);
     }
 }
