@@ -40,3 +40,27 @@ pub fn filter_row(props: &FilterRowProps) -> Html {
         </div>
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn renders_group_label_and_aria_pressed() {
+        let props = FilterRowProps {
+            label: "Publisher".into(),
+            chips: vec![
+                FacetChip { label: "All".into(), value: None, active: false, count: 3 },
+                FacetChip { label: "W3C".into(), value: Some("W3C".into()), active: true, count: 2 },
+            ],
+            onselect: Callback::noop(),
+        };
+        let html = yew::LocalServerRenderer::<FilterRow>::with_props(props).render().await;
+        assert!(html.contains(r#"role="group""#), "{html}");
+        assert!(html.contains(r#"aria-label="Publisher""#), "{html}");
+        assert!(html.contains(r#"aria-pressed="true""#), "{html}");
+        assert!(html.contains(r#"aria-pressed="false""#), "{html}");
+        assert!(html.contains("class=\"filter-btn active\""), "{html}");
+        assert!(html.contains("W3C (2)") && html.contains("All (3)"), "{html}");
+    }
+}

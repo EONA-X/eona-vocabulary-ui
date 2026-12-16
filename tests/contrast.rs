@@ -30,10 +30,10 @@ fn declaration(sheet: &str, selector: &str, prop: &str) -> Option<String> {
             continue;
         }
         for decl in body.split(';') {
-            if let Some((k, v)) = decl.split_once(':') {
-                if k.trim() == prop {
-                    return Some(v.trim().to_string());
-                }
+            if let Some((k, v)) = decl.split_once(':')
+                && k.trim() == prop
+            {
+                return Some(v.trim().to_string());
             }
         }
     }

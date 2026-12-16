@@ -16,12 +16,14 @@
 use eona_ui_toolkit::{
     dataset_initial, Alert, AlertVariant, DatasetCard, EmptyState, HeroFilter, SearchInput, Spinner,
 };
+use std::rc::Rc;
+
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{window, Element, HtmlInputElement};
 use yew::prelude::*;
 
-use crate::catalog_view::{build_catalog_view, facet_is_useful, result_summary, CatalogQuery};
+use crate::catalog_view::{build_catalog_view, facet_is_useful, publisher_name, result_summary, CatalogQuery};
 use crate::components::molecules::FilterRow;
 use crate::components::organisms::{NavRoute, Navbar};
 use crate::dcat::{parse_catalog, site_relative, CatalogModel, DatasetKind};
@@ -95,7 +97,7 @@ fn clear_search_input() {
 
 #[function_component(CatalogPage)]
 pub fn catalog_page() -> Html {
-    let catalog = use_state(CatalogModel::default);
+    let catalog = use_state(|| Rc::new(CatalogModel::default()));
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
 
@@ -131,7 +133,7 @@ pub fn catalog_page() -> Html {
                         if model.datasets.is_empty() {
                             error.set(Some("No vocabularies have been published yet.".to_string()));
                         }
-                        catalog.set(model);
+                        catalog.set(Rc::new(model));
                     }
                     Err(e) => {
                         log::error!("failed to load {DOCS_BASE}/catalog.jsonld: {e}");
@@ -148,8 +150,21 @@ pub fn catalog_page() -> Html {
     }
 
     let loaded = !*loading && error.is_none();
-    let view = build_catalog_view(&catalog, &query);
-    let summary = result_summary(view.shown, view.total);
+
+    // Once the catalog is known, drop ?type= / ?publisher= values that match
+    // no chip: they would filter the list with nothing on screen to undo them.
+    use_effect_with((loaded, catalog.clone()), {
+        let query = query.clone();
+        move |(loaded, catalog)| {
+            if *loaded {
+                let clean = query.sanitized(catalog);
+                if clean != *query {
+                    query.set(clean);
+                }
+            }
+            || ()
+        }
+    });
 
     let on_input = {
         let query = query.clone();
@@ -193,6 +208,49 @@ pub fn catalog_page() -> Html {
         Callback::from(move |v: Option<String>| query.set(query.with_publisher(v.as_deref())))
     };
 
+    html! {
+        <main class="eovoc-page">
+            <Navbar current={NavRoute::Catalog} />
+            <CatalogBody
+                loading={*loading}
+                error={(*error).clone().map(AttrValue::from)}
+                catalog={(*catalog).clone()}
+                query={(*query).clone()}
+                initial_search={AttrValue::from((*initial_search).clone())}
+                {on_input}
+                {on_click}
+                {on_kind}
+                {on_publisher}
+                {reset}
+            />
+        </main>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+pub struct CatalogBodyProps {
+    pub loading: bool,
+    pub error: Option<AttrValue>,
+    pub catalog: Rc<CatalogModel>,
+    pub query: CatalogQuery,
+    pub initial_search: AttrValue,
+    pub on_input: Callback<InputEvent>,
+    pub on_click: Callback<MouseEvent>,
+    pub on_kind: Callback<Option<String>>,
+    pub on_publisher: Callback<Option<String>>,
+    pub reset: Callback<MouseEvent>,
+}
+
+/// Everything under the navbar: hero with search and facet rows, the live
+/// result count, and the loading / error / empty / grid states. Kept free of
+/// `window()` access so rendering tests can run it natively.
+#[function_component(CatalogBody)]
+pub fn catalog_body(props: &CatalogBodyProps) -> Html {
+    let CatalogBodyProps { loading, error, catalog, query, .. } = props;
+    let loaded = !*loading && error.is_none();
+    let view = build_catalog_view(catalog, query);
+    let summary = result_summary(view.shown, view.total);
+
     let description = if loaded {
         summary.clone()
     } else {
@@ -202,22 +260,21 @@ pub fn catalog_page() -> Html {
     };
 
     html! {
-        <main class="eovoc-page">
-            <Navbar current={NavRoute::Catalog} />
+        <>
             <HeroFilter title="Vocabulary Catalog" description={description}>
                 if loaded {
-                    <div class="eovoc-catalog__controls" oninput={on_input} onclick={on_click}>
+                    <div class="eovoc-catalog__controls" oninput={props.on_input.clone()} onclick={props.on_click.clone()}>
                         <SearchInput
                             id="catalog-search"
                             label="Search vocabularies"
                             placeholder="Search vocabularies"
-                            value={AttrValue::from((*initial_search).clone())}
+                            value={props.initial_search.clone()}
                         />
                         if facet_is_useful(&view.kinds) {
-                            <FilterRow label="Asset type" chips={view.kinds.clone()} onselect={on_kind} />
+                            <FilterRow label="Asset type" chips={view.kinds.clone()} onselect={props.on_kind.clone()} />
                         }
                         if facet_is_useful(&view.publishers) {
-                            <FilterRow label="Publisher" chips={view.publishers.clone()} onselect={on_publisher} />
+                            <FilterRow label="Publisher" chips={view.publishers.clone()} onselect={props.on_publisher.clone()} />
                         }
                     </div>
                 }
@@ -227,18 +284,18 @@ pub fn catalog_page() -> Html {
             }
 
             if *loading {
-                <div class="eovoc-catalog__state" aria-busy="true">
+                <div class="eovoc-catalog__state">
                     <Spinner />
                 </div>
-            } else if let Some(msg) = (*error).clone() {
+            } else if let Some(msg) = error.clone() {
                 <div class="eovoc-catalog__state">
                     <Alert title="Unable to load the catalog" variant={AlertVariant::Danger}>
-                        { Html::from(msg) }
+                        { Html::from(msg.to_string()) }
                     </Alert>
                 </div>
             } else if view.shown == 0 {
                 <EmptyState title="No vocabularies match your search" body="Try another term or clear the filters.">
-                    <button type="button" class="btn btn-secondary" onclick={reset}>{ "Clear filters" }</button>
+                    <button type="button" class="btn btn-secondary" onclick={props.reset.clone()}>{ "Clear filters" }</button>
                 </EmptyState>
             } else {
                 <div class="eovoc-catalog__grid">
@@ -262,7 +319,9 @@ pub fn catalog_page() -> Html {
                                 {href}
                                 description={dataset.description.clone().map(AttrValue::from)}
                                 version={dataset.version.as_deref().and_then(version_badge)}
-                                publisher={dataset.creator.as_ref().map(|c| AttrValue::from(c.name.clone()))}
+                                // The same name the publisher filter and the
+                                // search match on (absent creator = Eona-X).
+                                publisher={Some(AttrValue::from(publisher_name(dataset).to_string()))}
                                 thumbnail={dataset.thumbnail.as_deref().map(|iri| AttrValue::from(asset_url(iri)))}
                                 badge={dataset.kind.as_ref().and_then(kind_badge_label).map(AttrValue::from)}
                                 badge_class={dataset.kind.as_ref().map(kind_badge_class).filter(|c| !c.is_empty()).map(AttrValue::from)}
@@ -272,6 +331,104 @@ pub fn catalog_page() -> Html {
                     }) }
                 </div>
             }
-        </main>
+        </>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Rc<CatalogModel> {
+        Rc::new(parse_catalog(
+            &serde_json::from_str(include_str!("../../sample-data/docs/catalog.jsonld")).unwrap(),
+        ))
+    }
+
+    fn props(catalog: Rc<CatalogModel>, query: CatalogQuery) -> CatalogBodyProps {
+        CatalogBodyProps {
+            loading: false,
+            error: None,
+            catalog,
+            query,
+            initial_search: "".into(),
+            on_input: Callback::noop(),
+            on_click: Callback::noop(),
+            on_kind: Callback::noop(),
+            on_publisher: Callback::noop(),
+            reset: Callback::noop(),
+        }
+    }
+
+    async fn render(p: CatalogBodyProps) -> String {
+        yew::LocalServerRenderer::<CatalogBody>::with_props(p).render().await
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn loaded_catalog_has_live_region_and_both_facet_rows() {
+        let html = render(props(fixture(), CatalogQuery::default())).await;
+        assert!(html.contains(r#"aria-live="polite""#), "{html}");
+        assert!(html.contains("sr-only"), "{html}");
+        assert!(html.contains("6 vocabularies"), "{html}");
+        assert!(html.contains(r#"aria-label="Asset type""#), "{html}");
+        assert!(html.contains(r#"aria-label="Publisher""#), "{html}");
+        assert!(html.contains(r#"aria-pressed="true""#), "{html}");
+        assert!(!html.contains("Clear filters"), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn live_region_reports_filtered_count() {
+        let q = CatalogQuery { search: "datex".into(), ..Default::default() };
+        let html = render(props(fixture(), q)).await;
+        assert!(html.contains("2 of 6 vocabularies"), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn no_match_shows_empty_state_with_clear_filters() {
+        let q = CatalogQuery { search: "zzzz".into(), ..Default::default() };
+        let html = render(props(fixture(), q)).await;
+        assert!(html.contains("No vocabularies match your search"), "{html}");
+        assert!(html.contains("Clear filters"), "{html}");
+        assert!(!html.contains("eovoc-catalog__grid"), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn facet_row_is_hidden_when_it_cannot_narrow() {
+        let mut m = (*fixture()).clone();
+        for d in &mut m.datasets {
+            d.creator = None;
+        }
+        let html = render(props(Rc::new(m), CatalogQuery::default())).await;
+        assert!(!html.contains(r#"aria-label="Publisher""#), "{html}");
+        assert!(html.contains(r#"aria-label="Asset type""#), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn loading_state_is_not_aria_busy_and_has_no_controls() {
+        let mut p = props(Rc::new(CatalogModel::default()), CatalogQuery::default());
+        p.loading = true;
+        let html = render(p).await;
+        assert!(!html.contains("aria-busy"), "{html}");
+        assert!(html.contains(r#"role="status""#), "{html}");
+        assert!(!html.contains("aria-live"), "{html}");
+        assert!(!html.contains("filter-row"), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn error_state_shows_alert_without_controls() {
+        let mut p = props(Rc::new(CatalogModel::default()), CatalogQuery::default());
+        p.error = Some("boom".into());
+        let html = render(p).await;
+        assert!(html.contains("Unable to load the catalog"), "{html}");
+        assert!(html.contains("boom"), "{html}");
+        assert!(!html.contains("filter-row"), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cards_show_the_publisher_the_filter_matches_on() {
+        let q = CatalogQuery { publisher: Some("Eona-X".into()), ..Default::default() };
+        let html = render(props(fixture(), q)).await;
+        // two datasets, one of them without a creator: both cards name Eona-X
+        assert_eq!(html.matches("dataset-card__publisher\">Eona-X<").count(), 2, "{html}");
     }
 }

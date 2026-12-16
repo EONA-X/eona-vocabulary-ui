@@ -620,7 +620,7 @@ mod tests {
     fn facet_is_useful_needs_a_chip_that_narrows() {
         let all = mk_chip("All", 6);
         assert!(!facet_is_useful(&[]));
-        assert!(!facet_is_useful(&[all.clone()]));
+        assert!(!facet_is_useful(std::slice::from_ref(&all)));
         assert!(!facet_is_useful(&[all.clone(), mk_chip("W3C", 6)]));
         assert!(facet_is_useful(&[all.clone(), mk_chip("W3C", 3), mk_chip("CEN", 3)]));
         // One chip that covers only part of the catalog still narrows it.
