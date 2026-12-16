@@ -1,8 +1,6 @@
 //! Pure filter / search / URL-query logic for the catalog page, modelled on
 //! eona-dataspace-ui's `src/catalog_view.rs`. Kept out of the Yew component
 //! so a host `cargo test` covers it, the same way `dcat.rs` is covered.
-#![allow(dead_code)]
-
 use crate::dcat::{CatalogDataset, CatalogModel, DatasetKind};
 
 pub const PARAM_SEARCH: &str = "q";
@@ -127,12 +125,24 @@ pub struct FacetChip {
 #[derive(Debug)]
 pub struct CatalogView<'a> {
     pub cards: Vec<&'a CatalogDataset>,
+    #[allow(dead_code)] // rendered by the filter rows (next commit)
     pub kinds: Vec<FacetChip>,
+    #[allow(dead_code)]
     pub publishers: Vec<FacetChip>,
     /// Size of the unfiltered catalog.
     pub total: usize,
     /// Number of cards after search and facets.
     pub shown: usize,
+}
+
+/// "6 vocabularies" when nothing is filtered out, else "1 of 6 vocabularies".
+/// Shared by the hero description and the live region.
+pub fn result_summary(shown: usize, total: usize) -> String {
+    if shown == total {
+        format!("{total} vocabularies")
+    } else {
+        format!("{shown} of {total} vocabularies")
+    }
 }
 
 /// The creator's name, else [`OWN_PUBLISHER`]: per `CatalogDataset::creator`,
@@ -209,6 +219,13 @@ pub fn build_catalog_view<'a>(model: &'a CatalogModel, q: &CatalogQuery) -> Cata
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn result_summary_wording() {
+        assert_eq!(result_summary(6, 6), "6 vocabularies");
+        assert_eq!(result_summary(1, 6), "1 of 6 vocabularies");
+        assert_eq!(result_summary(0, 6), "0 of 6 vocabularies");
+    }
 
     #[test]
     fn kind_key_round_trips() {

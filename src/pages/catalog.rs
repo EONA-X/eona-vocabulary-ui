@@ -13,14 +13,16 @@
 //! component, so it rendered a second design system's brand inside an EONA-X
 //! page and dragged PatternFly's stylesheet, its Font Awesome webfonts and
 //! `patternfly-yew` itself into the bundle to do it.
-use eona_ui_toolkit::{dataset_initial, DatasetCard};
+use eona_ui_toolkit::{dataset_initial, DatasetCard, EmptyState, HeroFilter, SearchInput};
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::window;
+use web_sys::{window, Element, HtmlInputElement};
 use yew::prelude::*;
 
+use crate::catalog_view::{build_catalog_view, result_summary, CatalogQuery};
 use crate::components::organisms::{NavRoute, Navbar};
 use crate::dcat::{parse_catalog, site_relative, CatalogModel, DatasetKind};
-use crate::net::fetch_json;
+use crate::net::{fetch_json, query_pairs, replace_query};
 
 /// Relative to `<base data-trunk-public-url>` — see pages::ontologies.
 const DOCS_BASE: &str = "docs";
@@ -75,11 +77,37 @@ fn asset_url(iri: &str) -> String {
     format!("{DOCS_BASE}{}", site_relative(iri))
 }
 
+/// Empty the search field (DOM state; `CatalogQuery` is updated by the
+/// caller) and put the cursor back in it.
+fn clear_search_input() {
+    let input = window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("catalog-search"))
+        .and_then(|el| el.dyn_into::<HtmlInputElement>().ok());
+    if let Some(input) = input {
+        input.set_value("");
+        let _ = input.focus();
+    }
+}
+
 #[function_component(CatalogPage)]
 pub fn catalog_page() -> Html {
     let catalog = use_state(CatalogModel::default);
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
+
+    let query = use_state(|| CatalogQuery::from_pairs(query_pairs()));
+    // The search box's initial text, fixed at mount: SearchInput is
+    // uncontrolled afterwards, so keystrokes never round-trip through props.
+    let initial_search = use_memo((), {
+        let q = query.search.clone();
+        move |_| q
+    });
+
+    use_effect_with(query.clone(), |query| {
+        replace_query(&query.to_pairs());
+        || ()
+    });
 
     use_effect_with((), |_| {
         if let Some(doc) = window().and_then(|w| w.document()) {
@@ -116,17 +144,69 @@ pub fn catalog_page() -> Html {
         });
     }
 
+    let loaded = !*loading && error.is_none();
+    let view = build_catalog_view(&catalog, &query);
+    let summary = result_summary(view.shown, view.total);
+
+    let on_input = {
+        let query = query.clone();
+        Callback::from(move |e: InputEvent| {
+            if let Some(input) = e.target_dyn_into::<HtmlInputElement>() {
+                let mut q = (*query).clone();
+                q.search = input.value();
+                query.set(q);
+            }
+        })
+    };
+    // SearchInput's clear contract: its button carries `data-clear=<input id>`
+    // and the host empties the field.
+    let on_click = {
+        let query = query.clone();
+        Callback::from(move |e: MouseEvent| {
+            let Some(el) = e.target_dyn_into::<Element>() else { return };
+            if el.closest("[data-clear]").ok().flatten().is_none() {
+                return;
+            }
+            clear_search_input();
+            let mut q = (*query).clone();
+            q.search.clear();
+            query.set(q);
+        })
+    };
+    let reset = {
+        let query = query.clone();
+        Callback::from(move |_: MouseEvent| {
+            clear_search_input();
+            query.set(CatalogQuery::default());
+        })
+    };
+
+    let description = if loaded {
+        summary.clone()
+    } else {
+        catalog.description.clone().unwrap_or_else(|| {
+            "Browse the vocabularies and ontologies published by the Eona Vocabulary Hub. Pick one to open its term browser, or download its RDF serialisation directly.".to_string()
+        })
+    };
+
     html! {
         <main class="eovoc-page">
             <Navbar current={NavRoute::Catalog} />
-            <div class="eovoc-page__header">
-                <h1 class="eovoc-page__title">{ "Vocabulary Catalog" }</h1>
-                <p class="eovoc-page__lede">
-                    { (*catalog).description.clone().unwrap_or_else(|| {
-                        "Browse the vocabularies and ontologies published by the Eona Vocabulary Hub. Pick one to open its term browser, or download its RDF serialisation directly.".to_string()
-                    }) }
-                </p>
-            </div>
+            <HeroFilter title="Vocabulary Catalog" description={description}>
+                if loaded {
+                    <div class="eovoc-catalog__controls" oninput={on_input} onclick={on_click}>
+                        <SearchInput
+                            id="catalog-search"
+                            label="Search vocabularies"
+                            placeholder="Search vocabularies"
+                            value={AttrValue::from((*initial_search).clone())}
+                        />
+                    </div>
+                }
+            </HeroFilter>
+            if loaded {
+                <p class="sr-only" aria-live="polite">{ summary }</p>
+            }
 
             if *loading {
                 <div class="eovoc-state">{ "Loading catalog\u{2026}" }</div>
@@ -135,9 +215,13 @@ pub fn catalog_page() -> Html {
                     <p class="eovoc-state__title">{ "Unable to load the catalog" }</p>
                     <p class="eovoc-state__message">{ msg }</p>
                 </div>
+            } else if view.shown == 0 {
+                <EmptyState title="No vocabularies match your search" body="Try another term or clear the filters.">
+                    <button type="button" class="btn btn-secondary" onclick={reset}>{ "Clear filters" }</button>
+                </EmptyState>
             } else {
                 <div class="eovoc-catalog__grid">
-                    { for (*catalog).datasets.iter().map(|dataset| {
+                    { for view.cards.iter().map(|dataset| {
                         // site_relative's leading "/" is the separator asset_url needs
                         // (DOCS_BASE + site_relative(iri)); trimmed here since this href
                         // is used standalone and must resolve against <base>, not root.

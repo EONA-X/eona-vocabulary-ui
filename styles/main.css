@@ -1739,7 +1739,13 @@ a:hover {
    grid is scannable by color, not just by reading each label.
    ============================================================= */
 
+.eovoc-catalog__controls {
+    width: 100%;
+    max-width: 32rem;
+}
+
 .eovoc-catalog__grid {
+    margin-top: 2rem;
     /* Replaces patternfly's <Gallery gutter=true>. The cards stretch to the
        tallest in their row on their own — DatasetCard is a flex column, so it
        needs no height:100% wrapper and no companion rule, which is what the
