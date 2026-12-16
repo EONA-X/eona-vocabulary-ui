@@ -107,11 +107,26 @@ impl CatalogQuery {
         Self { publisher: publisher.map(str::to_string), ..self.clone() }
     }
 
-    /// Non-empty fields as URL pairs, in the order q, type, publisher.
+    /// Copy without facet values that match no chip of `model`, e.g. a stale
+    /// `?publisher=` bookmark: they would filter the list with no chip to show
+    /// or undo it. The search text is kept.
+    pub fn sanitized(&self, model: &CatalogModel) -> Self {
+        let all = build_catalog_view(model, &CatalogQuery::default());
+        let has = |chips: &[FacetChip], v: &str| chips.iter().any(|c| c.value.as_deref() == Some(v));
+        Self {
+            search: self.search.clone(),
+            kind: self.kind.filter(|k| has(&all.kinds, k.as_str())),
+            publisher: self.publisher.clone().filter(|p| has(&all.publishers, p)),
+        }
+    }
+
+    /// Non-empty fields as URL pairs, in the order q, type, publisher. The
+    /// search text is trimmed, as matching does, so blanks never reach the URL.
     pub fn to_pairs(&self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
-        if !self.search.is_empty() {
-            out.push((PARAM_SEARCH, self.search.clone()));
+        let search = self.search.trim();
+        if !search.is_empty() {
+            out.push((PARAM_SEARCH, search.to_string()));
         }
         if let Some(k) = self.kind {
             out.push((PARAM_TYPE, k.as_str().to_string()));
@@ -138,9 +153,13 @@ pub fn chip_text(chip: &FacetChip) -> String {
 }
 
 /// A facet row only helps when it can narrow something: more than the "All"
-/// chip plus a single value.
+/// chip plus a single value, or a single value that covers only part of the
+/// catalog (datasets of unknown kind count towards "All" but get no chip).
 pub fn facet_is_useful(chips: &[FacetChip]) -> bool {
-    chips.len() > 2
+    match chips {
+        [all, only] => only.count < all.count,
+        _ => chips.len() > 2,
+    }
 }
 
 /// What the catalog page renders for a given query.
@@ -216,9 +235,13 @@ pub fn build_catalog_view<'a>(model: &'a CatalogModel, q: &CatalogQuery) -> Cata
     }
 
     let mut names: Vec<&str> = model.datasets.iter().filter_map(|d| d.creator.as_ref().map(|c| c.name.as_str())).collect();
-    names.sort_by_key(|n| n.to_lowercase());
+    // Case-insensitive order, exact name as tie-break so that equal names are
+    // adjacent for dedup. Chip values are matched exactly, so names that
+    // differ only in case stay separate chips.
+    names.sort_by_key(|n| (n.to_lowercase(), *n));
     names.dedup();
-    if model.datasets.iter().any(|d| d.creator.is_none()) {
+    // A creator literally named like OWN_PUBLISHER already has that chip.
+    if model.datasets.iter().any(|d| d.creator.is_none()) && !names.contains(&OWN_PUBLISHER) {
         names.push(OWN_PUBLISHER);
     }
     let mut publishers =
@@ -294,6 +317,28 @@ mod tests {
         );
         let only_kind = CatalogQuery { kind: Some(KindKey::Shape), ..Default::default() };
         assert_eq!(only_kind.to_pairs(), vec![("type", "shape".to_string())]);
+    }
+
+    #[test]
+    fn to_pairs_trims_search_and_skips_blank() {
+        let q = |s: &str| CatalogQuery { search: s.into(), ..Default::default() };
+        assert!(q("   ").to_pairs().is_empty());
+        assert_eq!(q("odrl ").to_pairs(), vec![("q", "odrl".to_string())]);
+        assert_eq!(q(" a b ").to_pairs(), vec![("q", "a b".to_string())]);
+    }
+
+    #[test]
+    fn sanitized_drops_values_without_a_chip() {
+        let m = fixture();
+        let q = CatalogQuery {
+            search: "x".into(),
+            kind: Some(KindKey::Codelist),
+            publisher: Some("Nobody".into()),
+        };
+        let s = q.sanitized(&m);
+        assert_eq!(s, CatalogQuery { search: "x".into(), ..Default::default() });
+        let ok = CatalogQuery { kind: Some(KindKey::Shape), publisher: Some("W3C".into()), ..Default::default() };
+        assert_eq!(ok.sanitized(&m), ok);
     }
 
     #[test]
@@ -419,6 +464,33 @@ mod tests {
     }
 
     #[test]
+    fn publisher_chips_have_unique_values() {
+        let m = CatalogModel {
+            datasets: vec![
+                ds("a", "A", "", DatasetKind::Ontology, Some("W3C")),
+                ds("b", "B", "", DatasetKind::Ontology, Some("w3c")),
+                ds("c", "C", "", DatasetKind::Ontology, Some("W3C")),
+                ds("d", "D", "", DatasetKind::Ontology, Some(OWN_PUBLISHER)),
+                ds("e", "E", "", DatasetKind::Ontology, None),
+            ],
+            ..Default::default()
+        };
+        let v = build_catalog_view(&m, &CatalogQuery::default());
+        assert_eq!(
+            chips(&v.publishers),
+            vec![
+                chip("All", None, true, 5),
+                chip("Eona-X", Some("Eona-X"), false, 2),
+                chip("W3C", Some("W3C"), false, 2),
+                chip("w3c", Some("w3c"), false, 1),
+            ]
+        );
+        let q = CatalogQuery { publisher: Some("W3C".into()), ..Default::default() };
+        let v = build_catalog_view(&m, &q);
+        assert_eq!(v.publishers.iter().filter(|c| c.active).count(), 1);
+    }
+
+    #[test]
     fn publisher_name_falls_back_to_own() {
         let a = ds("a", "A", "", DatasetKind::Ontology, Some("W3C"));
         let b = ds("b", "B", "", DatasetKind::Ontology, None);
@@ -449,8 +521,16 @@ mod tests {
         // publisher name only 
         let w3c = build_catalog_view(&m, &q("napcore"));
         assert_eq!(slugs(&w3c), vec!["mobilitydcat-ap-shacl-ranges"]);
-        // kind label only
-        assert_eq!(slugs(&build_catalog_view(&m, &q("crosswalk"))), vec!["crosswalk-netex-datex"]);
+        // kind label only: no other field of these datasets contains it
+        let kinds = CatalogModel {
+            datasets: vec![
+                ds("a", "Alpha", "first", DatasetKind::Codelist, Some("X")),
+                ds("b", "Beta", "second", DatasetKind::Ontology, Some("Y")),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(slugs(&build_catalog_view(&kinds, &q("code list"))), vec!["a"]);
+        assert_eq!(slugs(&build_catalog_view(&kinds, &q("ontology"))), vec!["b"]);
         // slug only
         assert_eq!(slugs(&build_catalog_view(&m, &q("eonax-odrl-profile"))), vec!["eonax-odrl-profile"]);
     }
@@ -537,11 +617,30 @@ mod tests {
     }
 
     #[test]
-    fn facet_is_useful_needs_more_than_two_chips() {
+    fn facet_is_useful_needs_a_chip_that_narrows() {
         let all = mk_chip("All", 6);
         assert!(!facet_is_useful(&[]));
         assert!(!facet_is_useful(&[all.clone()]));
         assert!(!facet_is_useful(&[all.clone(), mk_chip("W3C", 6)]));
-        assert!(facet_is_useful(&[all, mk_chip("W3C", 3), mk_chip("CEN", 3)]));
+        assert!(facet_is_useful(&[all.clone(), mk_chip("W3C", 3), mk_chip("CEN", 3)]));
+        // One chip that covers only part of the catalog still narrows it.
+        assert!(facet_is_useful(&[mk_chip("All", 5), mk_chip("Ontology", 3)]));
+    }
+
+    #[test]
+    fn single_kind_chip_is_useful_when_other_kinds_exist() {
+        let m = CatalogModel {
+            datasets: vec![
+                ds("a", "A", "", DatasetKind::Ontology, None),
+                ds("b", "B", "", DatasetKind::Ontology, None),
+                ds("c", "C", "", DatasetKind::Ontology, None),
+                ds("d", "D", "", DatasetKind::Other("x".into()), None),
+                ds("e", "E", "", DatasetKind::Other("y".into()), None),
+            ],
+            ..Default::default()
+        };
+        let v = build_catalog_view(&m, &CatalogQuery::default());
+        assert_eq!(v.kinds.len(), 2);
+        assert!(facet_is_useful(&v.kinds));
     }
 }
