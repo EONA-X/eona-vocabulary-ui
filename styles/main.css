@@ -1753,6 +1753,12 @@ a:hover {
     margin-bottom: 0;
 }
 
+.eovoc-catalog__state {
+    margin-top: 2rem;
+    display: flex;
+    justify-content: center;
+}
+
 .eovoc-catalog__grid {
     margin-top: 2rem;
     /* Replaces patternfly's <Gallery gutter=true>. The cards stretch to the

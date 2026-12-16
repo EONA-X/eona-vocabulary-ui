@@ -13,7 +13,9 @@
 //! component, so it rendered a second design system's brand inside an EONA-X
 //! page and dragged PatternFly's stylesheet, its Font Awesome webfonts and
 //! `patternfly-yew` itself into the bundle to do it.
-use eona_ui_toolkit::{dataset_initial, DatasetCard, EmptyState, HeroFilter, SearchInput};
+use eona_ui_toolkit::{
+    dataset_initial, Alert, AlertVariant, DatasetCard, EmptyState, HeroFilter, SearchInput, Spinner,
+};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{window, Element, HtmlInputElement};
@@ -225,11 +227,14 @@ pub fn catalog_page() -> Html {
             }
 
             if *loading {
-                <div class="eovoc-state">{ "Loading catalog\u{2026}" }</div>
+                <div class="eovoc-catalog__state" aria-busy="true">
+                    <Spinner />
+                </div>
             } else if let Some(msg) = (*error).clone() {
-                <div class="eovoc-state eovoc-state--error">
-                    <p class="eovoc-state__title">{ "Unable to load the catalog" }</p>
-                    <p class="eovoc-state__message">{ msg }</p>
+                <div class="eovoc-catalog__state">
+                    <Alert title="Unable to load the catalog" variant={AlertVariant::Danger}>
+                        { Html::from(msg) }
+                    </Alert>
                 </div>
             } else if view.shown == 0 {
                 <EmptyState title="No vocabularies match your search" body="Try another term or clear the filters.">
