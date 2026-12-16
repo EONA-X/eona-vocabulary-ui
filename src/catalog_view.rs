@@ -96,6 +96,17 @@ impl CatalogQuery {
         q
     }
 
+    /// Copy with the type facet set from a chip value. `None` clears it; an
+    /// unknown value also leaves it unset.
+    pub fn with_kind(&self, kind: Option<&str>) -> Self {
+        Self { kind: kind.and_then(KindKey::parse), ..self.clone() }
+    }
+
+    /// Copy with the publisher facet set from a chip value (`None` clears it).
+    pub fn with_publisher(&self, publisher: Option<&str>) -> Self {
+        Self { publisher: publisher.map(str::to_string), ..self.clone() }
+    }
+
     /// Non-empty fields as URL pairs, in the order q, type, publisher.
     pub fn to_pairs(&self) -> Vec<(&'static str, String)> {
         let mut out = Vec::new();
@@ -121,13 +132,22 @@ pub struct FacetChip {
     pub count: usize,
 }
 
+/// Chip text, e.g. "Ontology (4)".
+pub fn chip_text(chip: &FacetChip) -> String {
+    format!("{} ({})", chip.label, chip.count)
+}
+
+/// A facet row only helps when it can narrow something: more than the "All"
+/// chip plus a single value.
+pub fn facet_is_useful(chips: &[FacetChip]) -> bool {
+    chips.len() > 2
+}
+
 /// What the catalog page renders for a given query.
 #[derive(Debug)]
 pub struct CatalogView<'a> {
     pub cards: Vec<&'a CatalogDataset>,
-    #[allow(dead_code)] // rendered by the filter rows (next commit)
     pub kinds: Vec<FacetChip>,
-    #[allow(dead_code)]
     pub publishers: Vec<FacetChip>,
     /// Size of the unfiltered catalog.
     pub total: usize,
@@ -480,5 +500,48 @@ mod tests {
         let m = fixture();
         let q = CatalogQuery { publisher: Some(OWN_PUBLISHER.into()), ..Default::default() };
         assert_eq!(slugs(&build_catalog_view(&m, &q)), vec!["eonax-odrl-profile", "crosswalk-netex-datex"]);
+    }
+
+    fn mk_chip(label: &str, count: usize) -> FacetChip {
+        FacetChip { label: label.into(), value: Some(label.to_lowercase()), active: false, count }
+    }
+
+    #[test]
+    fn chip_text_appends_count() {
+        assert_eq!(chip_text(&mk_chip("Ontology", 4)), "Ontology (4)");
+        let all = FacetChip { label: "All".into(), value: None, active: true, count: 6 };
+        assert_eq!(chip_text(&all), "All (6)");
+    }
+
+    #[test]
+    fn with_kind_updates_and_keeps_search() {
+        let q = CatalogQuery { search: "datex".into(), ..Default::default() };
+        let q2 = q.with_kind(Some("shape"));
+        assert_eq!(q2.kind, Some(KindKey::Shape));
+        assert_eq!(q2.search, "datex");
+        assert_eq!(q2.with_kind(None).kind, None);
+        assert_eq!(q.with_kind(Some("bogus")).kind, None);
+        assert_eq!(q2.with_kind(Some("bogus")).kind, None);
+    }
+
+    #[test]
+    fn with_publisher_updates_and_clears() {
+        let q = CatalogQuery { search: "x".into(), kind: Some(KindKey::Ontology), publisher: None };
+        let q2 = q.with_publisher(Some("W3C"));
+        assert_eq!(q2.publisher.as_deref(), Some("W3C"));
+        assert_eq!(q2.search, "x");
+        assert_eq!(q2.kind, Some(KindKey::Ontology));
+        let q3 = q2.with_publisher(None);
+        assert_eq!(q3.publisher, None);
+        assert_eq!(q3.search, "x");
+    }
+
+    #[test]
+    fn facet_is_useful_needs_more_than_two_chips() {
+        let all = mk_chip("All", 6);
+        assert!(!facet_is_useful(&[]));
+        assert!(!facet_is_useful(&[all.clone()]));
+        assert!(!facet_is_useful(&[all.clone(), mk_chip("W3C", 6)]));
+        assert!(facet_is_useful(&[all, mk_chip("W3C", 3), mk_chip("CEN", 3)]));
     }
 }

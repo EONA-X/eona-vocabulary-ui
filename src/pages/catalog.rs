@@ -19,7 +19,8 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{window, Element, HtmlInputElement};
 use yew::prelude::*;
 
-use crate::catalog_view::{build_catalog_view, result_summary, CatalogQuery};
+use crate::catalog_view::{build_catalog_view, facet_is_useful, result_summary, CatalogQuery};
+use crate::components::molecules::FilterRow;
 use crate::components::organisms::{NavRoute, Navbar};
 use crate::dcat::{parse_catalog, site_relative, CatalogModel, DatasetKind};
 use crate::net::{fetch_json, query_pairs, replace_query};
@@ -181,6 +182,15 @@ pub fn catalog_page() -> Html {
         })
     };
 
+    let on_kind = {
+        let query = query.clone();
+        Callback::from(move |v: Option<String>| query.set(query.with_kind(v.as_deref())))
+    };
+    let on_publisher = {
+        let query = query.clone();
+        Callback::from(move |v: Option<String>| query.set(query.with_publisher(v.as_deref())))
+    };
+
     let description = if loaded {
         summary.clone()
     } else {
@@ -201,6 +211,12 @@ pub fn catalog_page() -> Html {
                             placeholder="Search vocabularies"
                             value={AttrValue::from((*initial_search).clone())}
                         />
+                        if facet_is_useful(&view.kinds) {
+                            <FilterRow label="Asset type" chips={view.kinds.clone()} onselect={on_kind} />
+                        }
+                        if facet_is_useful(&view.publishers) {
+                            <FilterRow label="Publisher" chips={view.publishers.clone()} onselect={on_publisher} />
+                        }
                     </div>
                 }
             </HeroFilter>

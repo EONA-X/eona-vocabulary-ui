@@ -1742,6 +1742,15 @@ a:hover {
 .eovoc-catalog__controls {
     width: 100%;
     max-width: 32rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+/* The toolkit's .filter-row carries a 26px bottom margin meant for a page
+   body; inside the hero the column gap does the spacing. */
+.eovoc-catalog__controls .filter-row {
+    margin-bottom: 0;
 }
 
 .eovoc-catalog__grid {
