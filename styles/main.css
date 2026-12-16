@@ -1756,7 +1756,8 @@ a:hover {
    every label. */
 .dataset-card__badge--ontology { background: var(--chart-1); color: var(--eona-navy); }
 .dataset-card__badge--shape { background: var(--chart-4); color: var(--eona-white); }
-.dataset-card__badge--crosswalk { background: var(--chart-5); color: var(--eona-white); }
+/* --chart-5 is light green (#7ED957) since toolkit 0.12; white text fails contrast on it. */
+.dataset-card__badge--crosswalk { background: var(--chart-5); color: var(--eona-navy); }
 .dataset-card__badge--vocabulary { background: var(--chart-2); color: var(--eona-white); }
 .dataset-card__badge--codelist { background: var(--chart-3); color: var(--eona-navy); }
 
