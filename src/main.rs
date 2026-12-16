@@ -20,6 +20,7 @@
 //! serves it under `/<repo-name>/`, e.g. `/eona-vocabulary-ui/crosswalk`) —
 //! see index.html's `<base data-trunk-public-url>` for the same concern on
 //! the asset/fetch side.
+mod catalog_view;
 mod components;
 mod crosswalk;
 mod crosswalk3d;
