@@ -72,6 +72,10 @@
     --chart-5: var(--eona-success);
 
     --radius: var(--eona-radius-sm);
+
+    /* Green text on the light theme's white surface (6.0:1); the charter's
+       --eona-success is a fill colour. */
+    --eovoc-success-text: #1B6B2E;
 }
 
 * {
@@ -249,6 +253,13 @@ a:hover {
     margin: 0;
     font-weight: 600;
     color: var(--destructive);
+}
+
+/* --eona-error is #FF3131 since toolkit 0.12: 3.0:1 on the light theme's white
+   surface. --eona-critical is the charter's mode-aware "further from the
+   surface" red (dark red on light, so 11:1); dark theme keeps --destructive. */
+:root:not([data-theme="dark"]) .eovoc-state__title {
+    color: var(--eona-critical);
 }
 
 .eovoc-state__message {
@@ -1739,7 +1750,36 @@ a:hover {
    grid is scannable by color, not just by reading each label.
    ============================================================= */
 
+.eovoc-catalog__controls {
+    width: 100%;
+    max-width: 32rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+/* The toolkit's .filter-row carries a 26px bottom margin meant for a page
+   body; inside the hero the column gap does the spacing. */
+.eovoc-catalog__controls .filter-row {
+    margin-bottom: 0;
+}
+
+/* The toolkit's selected chip is navy, the same as the hero band it sits in,
+   so it would vanish. Lavender fill with navy text keeps it a visible chip. */
+.eovoc-catalog__controls .filter-btn.active {
+    background: var(--eona-lavender);
+    color: var(--eona-navy);
+    border-color: var(--eona-lavender);
+}
+
+.eovoc-catalog__state {
+    margin-top: 2rem;
+    display: flex;
+    justify-content: center;
+}
+
 .eovoc-catalog__grid {
+    margin-top: 2rem;
     /* Replaces patternfly's <Gallery gutter=true>. The cards stretch to the
        tallest in their row on their own — DatasetCard is a flex column, so it
        needs no height:100% wrapper and no companion rule, which is what the
@@ -1755,9 +1795,23 @@ a:hover {
    distinct hue so the grid stays scannable by colour, not just by reading
    every label. */
 .dataset-card__badge--ontology { background: var(--chart-1); color: var(--eona-navy); }
-.dataset-card__badge--shape { background: var(--chart-4); color: var(--eona-white); }
-.dataset-card__badge--crosswalk { background: var(--chart-5); color: var(--eona-white); }
+.dataset-card__badge--shape { background: var(--chart-4); color: var(--eona-navy); }
+/* --chart-5 is light green (#7ED957) since toolkit 0.12; white text fails contrast on it. */
+.dataset-card__badge--crosswalk { background: var(--chart-5); color: var(--eona-navy); }
 .dataset-card__badge--vocabulary { background: var(--chart-2); color: var(--eona-white); }
 .dataset-card__badge--codelist { background: var(--chart-3); color: var(--eona-navy); }
+
+/* The toolkit's OntoBadge variants (vendored ontology.css) draw text and border
+   in --eona-success / --eona-error, which are light tints since toolkit 0.12
+   (#7ED957 is 1.8:1 on white, #FF3131 is 3.0:1). Darker text for the light
+   theme only; the dark theme keeps the toolkit's values. */
+:root:not([data-theme="dark"]) .badge--datatype-property {
+    color: var(--eovoc-success-text);
+    border-color: var(--eovoc-success-text);
+}
+:root:not([data-theme="dark"]) .badge--deprecated {
+    color: var(--eona-critical);
+    border-color: var(--eona-critical);
+}
 
 

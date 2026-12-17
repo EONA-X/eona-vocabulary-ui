@@ -7,6 +7,7 @@
 //! renderer, which is a layout engine rather than a design-system component.
 #![allow(dead_code, unused_imports)]
 
+mod filter_row;
 mod term_header;
 mod term_ref;
 mod uml_card;
@@ -19,6 +20,7 @@ mod uml_tree_node;
 // from `NamedValues::values`, whose element type is the toolkit's own
 // `LiteralValue` — see the note at src/ontology.rs:26.
 pub use eona_ui_toolkit::molecules::{OntoAnnotation, OntoAnnotationProps};
+pub use filter_row::{FilterRow, FilterRowProps};
 pub use term_header::{OntoTermHeader, OntoTermHeaderProps};
 pub use term_ref::{OntoTermRef, OntoTermRefProps};
 pub use uml_card::{OntoUmlCard, OntoUmlCardProps};

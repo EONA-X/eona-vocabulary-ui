@@ -34,3 +34,8 @@ yew = { version = "0.23.0", features = ["csr"] }
 # Same crate again, with no features: build scripts run on the host, and all
 # build.rs wants is the stylesheet constants, which ship unconditionally.
 eona-ui-toolkit = { path = "crates/eona-ui-toolkit" }
+
+[dev-dependencies]
+# Rendering tests (LocalServerRenderer) for the catalog markup, as in eona-dataspace-ui.
+yew = { version = "0.23.0", features = ["ssr"] }
+tokio = { version = "1", features = ["macros", "rt"] }
