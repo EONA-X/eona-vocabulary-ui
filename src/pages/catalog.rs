@@ -36,6 +36,20 @@ const DOCS_BASE: &str = "docs";
 /// clear button's `data-clear` must name it.
 const SEARCH_ID: &str = "catalog-search";
 
+/// The asset-type and publisher filter rows are hidden, and their `?type=` /
+/// `?publisher=` URL parameters ignored, until catalog
+/// filtering over a local Oxigraph store queried with SPARQL settles what to
+/// filter on. Revert the commit that set this when starting that work: the
+/// filter logic (`catalog_view`) and `FilterRow` stay in place and tested.
+const FILTER_ROWS: bool = false;
+
+/// The page's query from the URL; drops the filters the page does not show,
+/// so a stale deep link cannot narrow the list with nothing on screen.
+fn initial_query(pairs: Vec<(String, String)>) -> CatalogQuery {
+    let q = CatalogQuery::from_pairs(pairs);
+    if FILTER_ROWS { q } else { CatalogQuery { search: q.search, ..Default::default() } }
+}
+
 /// Which `owl:versionInfo` strings are worth showing as a badge.
 ///
 /// The PatternFly card this replaced typed its version as `semver::Version`,
@@ -118,7 +132,7 @@ pub fn catalog_page() -> Html {
     let loading = use_state(|| true);
     let error = use_state(|| None::<String>);
 
-    let query = use_state(|| CatalogQuery::from_pairs(query_pairs()));
+    let query = use_state(|| initial_query(query_pairs()));
     // The search box's initial text, fixed at mount: SearchInput is
     // uncontrolled afterwards, so keystrokes never round-trip through props.
     let initial_search = use_memo((), {
@@ -285,10 +299,10 @@ pub fn catalog_body(props: &CatalogBodyProps) -> Html {
                             placeholder="Search vocabularies"
                             value={props.initial_search.clone()}
                         />
-                        if facet_is_useful(&view.kinds) {
+                        if FILTER_ROWS && facet_is_useful(&view.kinds) {
                             <FilterRow label="Asset type" chips={view.kinds.clone()} onselect={props.on_kind.clone()} />
                         }
-                        if facet_is_useful(&view.publishers) {
+                        if FILTER_ROWS && facet_is_useful(&view.publishers) {
                             <FilterRow label="Publisher" chips={view.publishers.clone()} onselect={props.on_publisher.clone()} />
                         }
                     </div>
@@ -353,6 +367,7 @@ pub fn catalog_body(props: &CatalogBodyProps) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog_view::KindKey;
 
     fn fixture() -> Rc<CatalogModel> {
         Rc::new(parse_catalog(
@@ -380,6 +395,28 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn filter_rows_are_hidden_until_sparql_filtering() {
+        let q = CatalogQuery { kind: Some(KindKey::Ontology), ..Default::default() };
+        let html = render(props(fixture(), q)).await;
+        assert!(!html.contains("filter-row"), "{html}");
+        assert!(html.contains(r#"id="catalog-search""#), "{html}");
+    }
+
+    #[test]
+    fn url_type_and_publisher_are_ignored_while_the_rows_are_hidden() {
+        let pairs = vec![
+            ("q".to_string(), "datex".to_string()),
+            ("type".to_string(), "ontology".to_string()),
+            ("publisher".to_string(), "W3C".to_string()),
+        ];
+        let q = initial_query(pairs);
+        assert_eq!(q.search, "datex");
+        assert_eq!(q.kind, None);
+        assert_eq!(q.publisher, None);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "filter rows hidden until SPARQL-backed filtering"]
     async fn loaded_catalog_has_live_region_and_both_facet_rows() {
         let html = render(props(fixture(), CatalogQuery::default())).await;
         // the count must sit inside the live region itself, not just anywhere
@@ -407,6 +444,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    #[ignore = "filter rows hidden until SPARQL-backed filtering"]
     async fn facet_row_is_hidden_when_it_cannot_narrow() {
         let mut m = (*fixture()).clone();
         for d in &mut m.datasets {
