@@ -16,16 +16,21 @@ pub struct FilterRowProps {
     pub onselect: Callback<Option<String>>,
 }
 
+/// What a click on `chip` reports: its `value` (`None` for "All"), never its
+/// label, which `CatalogQuery` would not recognise.
+fn select_callback(onselect: &Callback<Option<String>>, chip: &FacetChip) -> Callback<()> {
+    let onselect = onselect.clone();
+    let value = chip.value.clone();
+    Callback::from(move |()| onselect.emit(value.clone()))
+}
+
 #[function_component(FilterRow)]
 pub fn filter_row(props: &FilterRowProps) -> Html {
     html! {
         <div class="filter-row" role="group" aria-label={props.label.clone()}>
             { for props.chips.iter().map(|chip| {
-                let onclick = {
-                    let onselect = props.onselect.clone();
-                    let value = chip.value.clone();
-                    Callback::from(move |_: MouseEvent| onselect.emit(value.clone()))
-                };
+                let select = select_callback(&props.onselect, chip);
+                let onclick = Callback::from(move |_: MouseEvent| select.emit(()));
                 html! {
                     <button
                         type="button"
@@ -44,6 +49,22 @@ pub fn filter_row(props: &FilterRowProps) -> Html {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn clicking_a_chip_emits_its_value_not_its_label() {
+        let got = Rc::new(RefCell::new(Vec::new()));
+        let sink = {
+            let got = got.clone();
+            Callback::from(move |v: Option<String>| got.borrow_mut().push(v))
+        };
+        let code_list = FacetChip { label: "Code list".into(), value: Some("codelist".into()), active: false, count: 1 };
+        let all = FacetChip { label: "All".into(), value: None, active: true, count: 3 };
+        select_callback(&sink, &code_list).emit(());
+        select_callback(&sink, &all).emit(());
+        assert_eq!(*got.borrow(), vec![Some("codelist".to_string()), None]);
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn renders_group_label_and_aria_pressed() {

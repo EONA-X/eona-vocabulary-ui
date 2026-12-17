@@ -32,6 +32,10 @@ use crate::net::{fetch_json, query_pairs, replace_query};
 /// Relative to `<base data-trunk-public-url>` — see pages::ontologies.
 const DOCS_BASE: &str = "docs";
 
+/// DOM id of the search field; `clear_search_input` looks it up and the
+/// clear button's `data-clear` must name it.
+const SEARCH_ID: &str = "catalog-search";
+
 /// Which `owl:versionInfo` strings are worth showing as a badge.
 ///
 /// The PatternFly card this replaced typed its version as `semver::Version`,
@@ -75,6 +79,19 @@ fn kind_badge_class(kind: &DatasetKind) -> &'static str {
     }
 }
 
+/// Longest card description, in characters; as in eona-dataspace-ui, so
+/// one long `dcterms:description` cannot make its card taller than the rest.
+const DESCRIPTION_LIMIT: usize = 200;
+
+fn truncate_description(text: &str) -> String {
+    if text.chars().count() <= DESCRIPTION_LIMIT {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(DESCRIPTION_LIMIT).collect();
+    out.push('…');
+    out
+}
+
 /// A `catalog.jsonld` `foaf:thumbnail`/`dcat:downloadURL`-style IRI (minted
 /// under `https://vocab.eona-x.eu/docs/...`) resolved to the actual path
 /// this site serves it at, under `DOCS_BASE`.
@@ -87,7 +104,7 @@ fn asset_url(iri: &str) -> String {
 fn clear_search_input() {
     let input = window()
         .and_then(|w| w.document())
-        .and_then(|d| d.get_element_by_id("catalog-search"))
+        .and_then(|d| d.get_element_by_id(SEARCH_ID))
         .and_then(|el| el.dyn_into::<HtmlInputElement>().ok());
     if let Some(input) = input {
         input.set_value("");
@@ -186,9 +203,7 @@ pub fn catalog_page() -> Html {
                 return;
             }
             clear_search_input();
-            let mut q = (*query).clone();
-            q.search.clear();
-            query.set(q);
+            query.set(query.with_search_cleared());
         })
     };
     let reset = {
@@ -265,7 +280,7 @@ pub fn catalog_body(props: &CatalogBodyProps) -> Html {
                 if loaded {
                     <div class="eovoc-catalog__controls" oninput={props.on_input.clone()} onclick={props.on_click.clone()}>
                         <SearchInput
-                            id="catalog-search"
+                            id={SEARCH_ID}
                             label="Search vocabularies"
                             placeholder="Search vocabularies"
                             value={props.initial_search.clone()}
@@ -317,7 +332,7 @@ pub fn catalog_body(props: &CatalogBodyProps) -> Html {
                                 // the React generator can emit it.
                                 initial={dataset_initial(&dataset.title)}
                                 {href}
-                                description={dataset.description.clone().map(AttrValue::from)}
+                                description={dataset.description.as_deref().map(|d| AttrValue::from(truncate_description(d)))}
                                 version={dataset.version.as_deref().and_then(version_badge)}
                                 // The same name the publisher filter and the
                                 // search match on (absent creator = Eona-X).
@@ -367,9 +382,8 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn loaded_catalog_has_live_region_and_both_facet_rows() {
         let html = render(props(fixture(), CatalogQuery::default())).await;
-        assert!(html.contains(r#"aria-live="polite""#), "{html}");
-        assert!(html.contains("sr-only"), "{html}");
-        assert!(html.contains("6 vocabularies"), "{html}");
+        // the count must sit inside the live region itself, not just anywhere
+        assert!(html.contains(r#"<p aria-live="polite" class="sr-only">6 vocabularies</p>"#), "{html}");
         assert!(html.contains(r#"aria-label="Asset type""#), "{html}");
         assert!(html.contains(r#"aria-label="Publisher""#), "{html}");
         assert!(html.contains(r#"aria-pressed="true""#), "{html}");
@@ -380,7 +394,7 @@ mod tests {
     async fn live_region_reports_filtered_count() {
         let q = CatalogQuery { search: "datex".into(), ..Default::default() };
         let html = render(props(fixture(), q)).await;
-        assert!(html.contains("2 of 6 vocabularies"), "{html}");
+        assert!(html.contains(r#"aria-live="polite" class="sr-only">2 of 6 vocabularies</p>"#), "{html}");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -422,6 +436,35 @@ mod tests {
         assert!(html.contains("Unable to load the catalog"), "{html}");
         assert!(html.contains("boom"), "{html}");
         assert!(!html.contains("filter-row"), "{html}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn clear_button_names_the_search_field_the_handler_empties() {
+        let q = CatalogQuery { search: "datex".into(), ..Default::default() };
+        let mut p = props(fixture(), q);
+        p.initial_search = "datex".into();
+        let html = render(p).await;
+        assert!(html.contains(&format!(r#"data-clear="{SEARCH_ID}""#)), "{html}");
+        assert!(html.contains(&format!(r#"id="{SEARCH_ID}""#)), "{html}");
+    }
+
+    #[test]
+    fn long_descriptions_are_cut_with_an_ellipsis() {
+        let short = "a".repeat(DESCRIPTION_LIMIT);
+        assert_eq!(truncate_description(&short), short);
+        let long = "é".repeat(DESCRIPTION_LIMIT + 50);
+        let cut = truncate_description(&long);
+        assert_eq!(cut.chars().count(), DESCRIPTION_LIMIT + 1);
+        assert!(cut.ends_with('…'));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn card_descriptions_are_truncated_in_the_grid() {
+        let mut m = (*fixture()).clone();
+        m.datasets[0].description = Some("x".repeat(500));
+        let html = render(props(Rc::new(m), CatalogQuery::default())).await;
+        assert!(!html.contains(&"x".repeat(DESCRIPTION_LIMIT + 1)), "{html}");
+        assert!(html.contains(&format!("{}…", "x".repeat(DESCRIPTION_LIMIT))), "{html}");
     }
 
     #[tokio::test(flavor = "current_thread")]

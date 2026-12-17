@@ -94,11 +94,33 @@ fn light_theme_status_text_stays_readable() {
     assert_light_text(".eovoc-state__title");
 }
 
+fn assert_badge_reads(selector: &str) {
+    let main = css("styles/main.css");
+    let fg = declaration(&main, selector, "color").unwrap();
+    let bg = declaration(&main, selector, "background").unwrap();
+    let ratio = contrast(resolve(&fg), resolve(&bg));
+    assert!(ratio >= 4.5, "{selector} is {ratio:.2}:1");
+}
+
 #[test]
 fn shape_badge_text_reads_on_its_fill() {
+    assert_badge_reads(".dataset-card__badge--shape");
+}
+
+#[test]
+fn crosswalk_badge_text_reads_on_its_fill() {
+    assert_badge_reads(".dataset-card__badge--crosswalk");
+}
+
+/// The hero band is navy, like the toolkit's `.filter-btn.active`; the app must
+/// override the chip so the selected one stays a visible shape.
+#[test]
+fn selected_chip_differs_from_the_navy_hero_band() {
     let main = css("styles/main.css");
-    let fg = declaration(&main, ".dataset-card__badge--shape", "color").unwrap();
-    let bg = declaration(&main, ".dataset-card__badge--shape", "background").unwrap();
-    let ratio = contrast(resolve(&fg), resolve(&bg));
-    assert!(ratio >= 4.5, "shape badge is {ratio:.2}:1");
+    let sel = ".eovoc-catalog__controls .filter-btn.active";
+    let bg = declaration(&main, sel, "background").unwrap_or_else(|| panic!("no {sel} rule"));
+    let fg = declaration(&main, sel, "color").unwrap();
+    let navy = resolve("var(--eona-navy)");
+    assert!(contrast(resolve(&bg), navy) >= 3.0, "chip fill vs hero band");
+    assert!(contrast(resolve(&fg), resolve(&bg)) >= 4.5, "chip label vs chip fill");
 }

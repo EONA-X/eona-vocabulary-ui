@@ -107,6 +107,11 @@ impl CatalogQuery {
         Self { publisher: publisher.map(str::to_string), ..self.clone() }
     }
 
+    /// Copy with the search text emptied; facets are kept.
+    pub fn with_search_cleared(&self) -> Self {
+        Self { search: String::new(), ..self.clone() }
+    }
+
     /// Copy without facet values that match no chip of `model`, e.g. a stale
     /// `?publisher=` bookmark: they would filter the list with no chip to show
     /// or undo it. The search text is kept.
@@ -261,6 +266,14 @@ pub fn build_catalog_view<'a>(model: &'a CatalogModel, q: &CatalogQuery) -> Cata
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clearing_search_keeps_facets() {
+        let q = CatalogQuery { search: "x".into(), publisher: Some("W3C".into()), ..Default::default() };
+        let c = q.with_search_cleared();
+        assert_eq!(c.search, "");
+        assert_eq!(c.publisher.as_deref(), Some("W3C"));
+    }
+
     use super::*;
 
     #[test]
